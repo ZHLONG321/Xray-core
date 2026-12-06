@@ -1,5 +1,59 @@
 # Project X
 
+## Mux warmup fork
+
+The `mux-warm` branch is based on the official Xray **v26.3.27** release. It adds
+two prewarmed Mux connections, heartbeat replies, and replacement of connections
+that stop replying. Existing transfers are allowed to finish.
+
+This feature requires the matching [modified V2Ray server](https://github.com/ZHLONG321/v2ray-core/tree/mux-warm).
+Enable it only on that server's outbound:
+
+```json
+"mux": {
+  "enabled": true,
+  "concurrency": 8,
+  "warm": true
+}
+```
+
+v2rayN must receive this as a **custom outbound**; its ordinary Mux checkbox does
+not add the custom `warm` field. Once the node is configured, start v2rayN
+normally, including Windows startup. No client environment variable is needed.
+The `XRAY_MUX_WARM=1` environment switch remains available for the original
+comparison experiments.
+
+### Install or reinstall the Windows core
+
+1. Download `Xray-windows-64-mux-warm.zip` from this fork's
+   [Releases](https://github.com/ZHLONG321/Xray-core/releases) and extract it.
+2. Exit v2rayN using its tray menu.
+3. Run `install-v2rayn.cmd` from the extracted folder. It uses
+   [uv](https://docs.astral.sh/uv/getting-started/installation/) to run the included
+   Python script. For an installation under Program Files, right-click the CMD
+   file and choose **Run as administrator**.
+4. Enter the folder containing `v2rayN.exe` when prompted, then start v2rayN normally.
+
+The command-line form is:
+
+```bat
+uv run --script install-v2rayn.py "C:\Program Files\v2rayN"
+```
+
+The installer checks the packaged executable's SHA-256 and Windows x64 format,
+preserves the current core and an installation receipt under
+`<v2rayN folder>\tmp\manual-install\xray-core-<timestamp>\`, and replaces only
+`bin\xray\xray.exe`. It reports the actual backup path. It does not change node
+settings or install the server component.
+
+Downloading a new **official v2rayN Release** and extracting it over the same
+folder can replace this custom core. Run this installer again afterward.
+Replacing it with a newer official Xray core also removes the warmup code.
+
+To restore the original core, exit v2rayN and copy the saved backup `xray.exe`
+over `bin\xray\xray.exe`, then start v2rayN.
+
+
 [Project X](https://github.com/XTLS) originates from XTLS protocol, providing a set of network tools such as [Xray-core](https://github.com/XTLS/Xray-core) and [REALITY](https://github.com/XTLS/REALITY).
 
 [README](https://github.com/XTLS/Xray-core#readme) is open, so feel free to submit your project [here](https://github.com/XTLS/Xray-core/pulls).

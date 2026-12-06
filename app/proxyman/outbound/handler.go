@@ -167,7 +167,7 @@ func NewHandler(ctx context.Context, config *core.OutboundHandlerConfig) (outbou
 		}
 	}
 
-	if os.Getenv("XRAY_MUX_WARM") == "1" && h.mux != nil && h.mux.Enabled {
+	if h.mux != nil && h.mux.Enabled && (h.senderSettings.MultiplexSettings.Warm || os.Getenv("XRAY_MUX_WARM") == "1") {
 		picker := h.mux.Picker.(*mux.IncrementalWorkerPicker)
 		factory := picker.Factory.(*mux.DialingWorkerFactory)
 		factory.Strategy.Warm = true

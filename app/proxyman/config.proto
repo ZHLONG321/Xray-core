@@ -68,4 +68,6 @@ message MultiplexingConfig {
   int32 xudpConcurrency = 3;
   // "reject" (default), "allow" or "skip".
   string xudpProxyUDP443 = 4;
+  // Prewarm Mux connections to a server that supports heartbeat replies.
+  bool warm = 5;
 }
