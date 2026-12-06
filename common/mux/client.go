@@ -29,7 +29,13 @@ type ClientManager struct {
 
 func (m *ClientManager) Dispatch(ctx context.Context, link *transport.Link) error {
 	for i := 0; i < 16; i++ {
-		worker, err := m.Picker.PickAvailable()
+		var worker *ClientWorker
+		var err error
+		if picker, ok := m.Picker.(*WarmWorkerPicker); ok {
+			worker, err = picker.PickAvailableContext(ctx)
+		} else {
+			worker, err = m.Picker.PickAvailable()
+		}
 		if err != nil {
 			return err
 		}
@@ -39,6 +45,10 @@ func (m *ClientManager) Dispatch(ctx context.Context, link *transport.Link) erro
 	}
 
 	return errors.New("unable to find an available mux client").AtWarning()
+}
+
+func (m *ClientManager) Close() error {
+	return common.Close(m.Picker)
 }
 
 type WorkerPicker interface {
@@ -148,12 +158,21 @@ func (f *DialingWorkerFactory) Create() (*ClientWorker, error) {
 		return nil, err
 	}
 
-	go func(p proxy.Outbound, d internet.Dialer, c common.Closable) {
+	go func(p proxy.Outbound, d internet.Dialer, worker *ClientWorker) {
 		outbounds := []*session.Outbound{{
 			Target: net.TCPDestination(muxCoolAddress, muxCoolPort),
 		}}
 		ctx := session.ContextWithOutbounds(context.Background(), outbounds)
 		ctx, cancel := context.WithCancel(ctx)
+		if worker.warm != nil {
+			go func() {
+				select {
+				case <-worker.done.Wait():
+					cancel()
+				case <-ctx.Done():
+				}
+			}()
+		}
 
 		if errP := p.Process(ctx, &transport.Link{Reader: uplinkReader, Writer: downlinkWriter}, d); errP != nil {
 			errC := errors.Cause(errP)
@@ -161,9 +180,9 @@ func (f *DialingWorkerFactory) Create() (*ClientWorker, error) {
 				errors.LogInfoInner(ctx, errP, "failed to handler mux client connection")
 			}
 		}
-		common.Must(c.Close())
+		common.Must(worker.Close())
 		cancel()
-	}(f.Proxy, f.Dialer, c.done)
+	}(f.Proxy, f.Dialer, c)
 
 	return c, nil
 }
@@ -171,6 +190,7 @@ func (f *DialingWorkerFactory) Create() (*ClientWorker, error) {
 type ClientStrategy struct {
 	MaxConcurrency uint32
 	MaxConnection  uint32
+	Warm           bool
 }
 
 type ClientWorker struct {
@@ -179,6 +199,7 @@ type ClientWorker struct {
 	done           *done.Instance
 	timer          *time.Ticker
 	strategy       ClientStrategy
+	warm           *warmConnection
 }
 
 var (
@@ -196,6 +217,10 @@ func NewClientWorker(stream transport.Link, s ClientStrategy) (*ClientWorker, er
 		strategy:       s,
 	}
 
+	if s.Warm {
+		c.warm = &warmConnection{ready: make(chan struct{})}
+		go c.runWarmHeartbeat()
+	}
 	go c.fetchOutput()
 	go c.monitor()
 
@@ -236,6 +261,9 @@ func (m *ClientWorker) monitor() {
 			common.Interrupt(m.link.Reader)
 			return
 		case <-m.timer.C:
+			if m.warm != nil && m.warm.retained.Load() && !m.IsClosing() {
+				continue
+			}
 			if m.sessionManager.CloseIfNoSessionAndIdle(checkSize, checkCount) {
 				common.Must(m.done.Close())
 			}
@@ -297,7 +325,7 @@ func (m *ClientWorker) IsClosing() bool {
 // IsFull returns true if this ClientWorker is unable to accept more connections.
 // it might be because it is closing, or the number of connections has reached the limit.
 func (m *ClientWorker) IsFull() bool {
-	if m.IsClosing() || m.Closed() {
+	if m.IsClosing() || m.Closed() || (m.warm != nil && m.warm.retired.Load()) {
 		return true
 	}
 
@@ -332,7 +360,13 @@ func (m *ClientWorker) Dispatch(ctx context.Context, link *transport.Link) bool 
 
 func (m *ClientWorker) handleStatueKeepAlive(meta *FrameMetadata, reader *buf.BufferedReader) error {
 	if meta.Option.Has(OptionData) {
-		return buf.Copy(NewStreamReader(reader), buf.Discard)
+		sequence, matched, err := readWarmHeartbeat(reader)
+		if err != nil {
+			return err
+		}
+		if matched {
+			m.acceptWarmHeartbeat(sequence)
+		}
 	}
 	return nil
 }

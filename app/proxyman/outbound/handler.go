@@ -167,6 +167,12 @@ func NewHandler(ctx context.Context, config *core.OutboundHandlerConfig) (outbou
 		}
 	}
 
+	if os.Getenv("XRAY_MUX_WARM") == "1" && h.mux != nil && h.mux.Enabled {
+		picker := h.mux.Picker.(*mux.IncrementalWorkerPicker)
+		factory := picker.Factory.(*mux.DialingWorkerFactory)
+		factory.Strategy.Warm = true
+		h.mux.Picker = mux.NewWarmWorkerPicker(factory, 2)
+	}
 	h.proxy = proxyHandler
 	return h, nil
 }
@@ -375,6 +381,11 @@ func (h *Handler) GetOutbound() proxy.Outbound {
 
 // Start implements common.Runnable.
 func (h *Handler) Start() error {
+	if h.mux != nil {
+		if picker, ok := h.mux.Picker.(*mux.WarmWorkerPicker); ok {
+			return picker.Start()
+		}
+	}
 	return nil
 }
 
